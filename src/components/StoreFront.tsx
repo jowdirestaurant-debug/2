@@ -2,6 +2,11 @@
 import { isRestaurantOpen } from "@/lib/openingHours";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getDict, type Locale } from "@/lib/i18n";
+import {
+  trackAddToCart,
+  trackInitiateCheckout,
+  trackPurchase,
+} from "@/lib/tracking";
 
 /* ---------- Types ---------- */
 type Category = { id: number; parentId: number | null; nameAr: string; nameEn: string; sortOrder: number; isActive: boolean };
@@ -13,7 +18,8 @@ type Item = {
   isAvailable: boolean; sortOrder: number;
 };
 type Gov = { id: number; nameAr: string; nameEn: string };
-type Region = { id: number; governorateId: number; nameAr: string; nameEn: string; deliveryFee?: string | number | null; minOrderAmount?: string | number | null };type Popup = { id: number; titleAr: string; titleEn: string; bodyAr: string | null; bodyEn: string | null; imageUrl: string | null };
+type Region = { id: number; governorateId: number; nameAr: string; nameEn: string; deliveryFee?: string | number | null; minOrderAmount?: string | number | null };
+type Popup = { id: number; titleAr: string; titleEn: string; bodyAr: string | null; bodyEn: string | null; imageUrl: string | null };
 type CartLine = { itemId: number; sizeId: number | null; quantity: number };
 type Me = { id: number; fullName: string; email: string; phone: string; governorateId: number | null; regionId: number | null; addressDetails: string | null } | null;
 type MyOrder = {
@@ -58,7 +64,7 @@ export default function StoreFront(props: Props) {
 
   /* Alert state for status change */
   const [alertingOrderId, setAlertingOrderId] = useState<number | null>(null);
-  const prevOrdersRef = useRef<Map<number, string>>(new Map());
+  const prevOrdersRef = useRef>(new Map());
 
   /* checkout state */
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -201,6 +207,19 @@ export default function StoreFront(props: Props) {
   }, [sizes]);
 
   const addToCart = (item: Item, sizeId: number | null, qty: number) => {
+    const unit = effectivePrice(item, sizeId);
+    const cat = categories.find((c) => c.id === item.categoryId);
+    const sizeObj = sizeId ? sizes.find((s) => s.id === sizeId) : null;
+    trackAddToCart({
+      id: item.id,
+      name: sizeObj
+        ? `${item.nameEn || item.nameAr} - ${sizeObj.nameEn || sizeObj.nameAr}`
+        : item.nameEn || item.nameAr,
+      price: unit,
+      quantity: qty,
+      category: cat ? cat.nameEn || cat.nameAr : undefined,
+    });
+
     setCart((prev) => {
       const existing = prev.find((l) => l.itemId === item.id && l.sizeId === sizeId);
       if (existing) {
@@ -223,6 +242,20 @@ export default function StoreFront(props: Props) {
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [cart, items, sizes, effectivePrice]);
+
+  const buildTrackItems = () =>
+    cartDetails.map(({ item, size, unit, line }) => {
+      const cat = categories.find((c) => c.id === item.categoryId);
+      return {
+        id: item.id,
+        name: size
+          ? `${item.nameEn || item.nameAr} - ${size.nameEn || size.nameAr}`
+          : item.nameEn || item.nameAr,
+        price: unit,
+        quantity: line.quantity,
+        category: cat ? cat.nameEn || cat.nameAr : undefined,
+      };
+    });
 
   const subtotal = cartDetails.reduce((s, l) => s + l.total, 0);
   // قراءة سعر التوصيل المخصص للمنطقة المختارة، وفي حال عدم وجوده يتم استخدام السعر الأساسي
@@ -350,6 +383,7 @@ export default function StoreFront(props: Props) {
       });
       const d = await res.json();
       if (d.ok) {
+        trackPurchase(d.orderNumber, buildTrackItems(), Number(d.total) || grandTotal);
         setOrderDone({ orderNumber: d.orderNumber, total: d.total });
         if (!me) {
           try {
@@ -376,9 +410,9 @@ export default function StoreFront(props: Props) {
   };
 
   const loadMyOrders = async () => {
-  setShowOrders(true);
-  await fetchOrdersSilent();
-};
+    setShowOrders(true);
+    await fetchOrdersSilent();
+  };
 
   const logout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -396,7 +430,7 @@ export default function StoreFront(props: Props) {
 
   const isItemTimeValid = (item: any) => {
     let availableStatus = item.isAvailable;
-    
+
     // إذا كان غير متاح، نتحقق من تاريخ آخر تحديث؛ إذا كان في يوم سابق، يعود متاحاً تلقائياً اليوم
     if (!availableStatus && item.updatedAt) {
       const updateDate = new Date(item.updatedAt);
@@ -416,7 +450,7 @@ export default function StoreFront(props: Props) {
     if (item.availabilityType === "custom" && item.availableStartTime && item.availableEndTime) {
       const startMins = parseMins(item.availableStartTime);
       const endMins = parseMins(item.availableEndTime);
-      
+
       if (endMins < startMins) {
         return currentMins >= startMins || currentMins <= endMins;
       }
@@ -428,8 +462,8 @@ export default function StoreFront(props: Props) {
   };
 
   const visibleCats = categories.filter((c) => !c.parentId);
-  const filteredItems = activeCat === 0 
-    ? items.filter((i) => isItemTimeValid(i)) 
+  const filteredItems = activeCat === 0
+    ? items.filter((i) => isItemTimeValid(i))
     : items.filter((i) => {
         if (!isItemTimeValid(i)) return false;
         const childIds = categories.filter((c) => c.parentId === activeCat).map((c) => c.id);
@@ -466,9 +500,9 @@ export default function StoreFront(props: Props) {
             <button onClick={switchLocale} className="px-2.5 py-1.5 rounded-full border border-primary-c text-primary-c text-xs sm:text-sm font-bold hover:bg-primary-c hover:text-white transition">
               {t.language}
             </button>
-            <button 
+            <button
               type="button"
-              onClick={() => loadMyOrders()} 
+              onClick={() => loadMyOrders()}
               className="px-2 py-1.5 rounded-full text-xs sm:text-sm font-semibold hover:text-accent-c transition cursor-pointer"
             >
               {t.myOrders}
@@ -766,82 +800,83 @@ export default function StoreFront(props: Props) {
 
                 {errorMsg && <div className="mt-3 bg-red-50 text-red-600 text-sm font-bold rounded-xl px-4 py-3">{errorMsg}</div>}
 
-          {checkoutOpen ? (
-            <button onClick={placeOrder} disabled={placing} className="btn-accent w-full mt-4 py-3.5 rounded-xl font-extrabold text-lg disabled:opacity-50">
-              {placing ? "..." : `${t.placeOrder} — ${price(grandTotal)} ${currency}`}
-            </button>
-          ) : (
-            <button 
-              onClick={() => {
-                const manualOverride = settings.restaurant_manual_override;
+                {checkoutOpen ? (
+                  <button onClick={placeOrder} disabled={placing} className="btn-accent w-full mt-4 py-3.5 rounded-xl font-extrabold text-lg disabled:opacity-50">
+                    {placing ? "..." : `${t.placeOrder} — ${price(grandTotal)} ${currency}`}
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      const manualOverride = settings.restaurant_manual_override;
 
-                if (manualOverride === "closed") {
-                  setErrorMsg(ar ? "عذراً، المطعم مغلق حالياً من قبل الإدارة" : "Sorry, the restaurant is currently closed by management");
-                  return;
-                }
+                      if (manualOverride === "closed") {
+                        setErrorMsg(ar ? "عذراً، المطعم مغلق حالياً من قبل الإدارة" : "Sorry, the restaurant is currently closed by management");
+                        return;
+                      }
 
-                const open1 = settings.restaurant_open_time_1 || "11:00";
-    const close1 = settings.restaurant_close_time_1 || "15:00";
-    const open2 = settings.restaurant_open_time_2 || "18:00";
-    const close2 = settings.restaurant_close_time_2 || "23:00";
-    
-    const isShift2Active = 
-      settings.restaurant_shift2_enabled === "1" || 
-      settings.restaurant_shift2_enabled === "true" || 
-      settings.restaurant_shift2_enabled === "on" || 
-      Boolean(open2 && close2 && open2 !== "00:00" && open2 !== "");
+                      const open1 = settings.restaurant_open_time_1 || "11:00";
+                      const close1 = settings.restaurant_close_time_1 || "15:00";
+                      const open2 = settings.restaurant_open_time_2 || "18:00";
+                      const close2 = settings.restaurant_close_time_2 || "23:00";
 
-    const now = new Date();
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+                      const isShift2Active =
+                        settings.restaurant_shift2_enabled === "1" ||
+                        settings.restaurant_shift2_enabled === "true" ||
+                        settings.restaurant_shift2_enabled === "on" ||
+                        Boolean(open2 && close2 && open2 !== "00:00" && open2 !== "");
 
-    const toMins = (tStr: string) => {
-      const [h, m] = tStr.split(":").map(Number);
-      if (h === 0 && m === 0) return 1440;
-      return h * 60 + m;
-    };
+                      const now = new Date();
+                      const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
-    const inShift = (nowMins: number, startStr: string, endStr: string) => {
-      const startMins = toMins(startStr);
-      let endMins = toMins(endStr);
-      if (endMins < startMins) {
-        return nowMins >= startMins || nowMins <= endMins;
-      }
-      return nowMins >= startMins && nowMins <= endMins;
-    };
+                      const toMins = (tStr: string) => {
+                        const [h, m] = tStr.split(":").map(Number);
+                        if (h === 0 && m === 0) return 1440;
+                        return h * 60 + m;
+                      };
 
-    const isShift1Open = inShift(currentMinutes, open1, close1);
-    const isShift2Open = isShift2Active ? inShift(currentMinutes, open2, close2) : false;
+                      const inShift = (nowMins: number, startStr: string, endStr: string) => {
+                        const startMins = toMins(startStr);
+                        let endMins = toMins(endStr);
+                        if (endMins < startMins) {
+                          return nowMins >= startMins || nowMins <= endMins;
+                        }
+                        return nowMins >= startMins && nowMins <= endMins;
+                      };
 
-    if (!isShift1Open && !isShift2Open) {
-      if (isShift2Active) {
-        setErrorMsg(
-          ar
-            ? `عذراً، المطعم مغلق حالياً. أوقات العمل: من ${open1} إلى ${close1} - ومن ${open2} إلى ${close2}`
-            : `Sorry, restaurant closed. Hours: (${open1} to ${close1}) & (${open2} to ${close2})`
-        );
-      } else {
-        setErrorMsg(
-          ar
-            ? `عذراً، المطعم مغلق حالياً. أوقات العمل الرسمية: من ${open1} إلى ${close1}`
-            : `Sorry, restaurant closed. Working hours: from ${open1} to ${close1}`
-        );
-      }
-      return;
-    }
+                      const isShift1Open = inShift(currentMinutes, open1, close1);
+                      const isShift2Open = isShift2Active ? inShift(currentMinutes, open2, close2) : false;
 
-    setErrorMsg("");
-    setCheckoutOpen(true);
-  }}  
-  className="btn-primary w-full mt-4 py-3.5 rounded-xl font-extrabold text-lg"
->
-  {t.checkout}
-</button>
-  )}
-  </>
-)}
-</div>
-</div>
-)}
+                      if (!isShift1Open && !isShift2Open) {
+                        if (isShift2Active) {
+                          setErrorMsg(
+                            ar
+                              ? `عذراً، المطعم مغلق حالياً. أوقات العمل: من ${open1} إلى ${close1} - ومن ${open2} إلى ${close2}`
+                              : `Sorry, restaurant closed. Hours: (${open1} to ${close1}) & (${open2} to ${close2})`
+                          );
+                        } else {
+                          setErrorMsg(
+                            ar
+                              ? `عذراً، المطعم مغلق حالياً. أوقات العمل الرسمية: من ${open1} إلى ${close1}`
+                              : `Sorry, restaurant closed. Working hours: from ${open1} to ${close1}`
+                          );
+                        }
+                        return;
+                      }
+
+                      setErrorMsg("");
+                      trackInitiateCheckout(buildTrackItems(), subtotal);
+                      setCheckoutOpen(true);
+                    }}
+                    className="btn-primary w-full mt-4 py-3.5 rounded-xl font-extrabold text-lg"
+                  >
+                    {t.checkout}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ---------- Popups Modal ---------- */}
       {popups && popups.length > 0 && popups.map((popup) => {
@@ -849,8 +884,8 @@ export default function StoreFront(props: Props) {
         return (
           <div key={popup.id} className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
             <div className="card w-full max-w-lg p-6 bg-surface shadow-2xl relative animate-in fade-in zoom-in duration-200">
-              <button 
-                onClick={() => setDismissedPopups((prev) => [...prev, popup.id])} 
+              <button
+                onClick={() => setDismissedPopups((prev) => [...prev, popup.id])}
                 className="absolute top-4 end-4 text-muted-c hover:text-red-500 text-xl font-bold"
               >
                 ✕
@@ -861,7 +896,7 @@ export default function StoreFront(props: Props) {
               )}
               <h3 className="text-xl font-extrabold text-primary-c">{ar ? popup.titleAr : popup.titleEn}</h3>
               <p className="text-sm text-muted-c mt-2 leading-relaxed">{ar ? popup.bodyAr : popup.bodyEn}</p>
-              <button 
+              <button
                 onClick={() => setDismissedPopups((prev) => [...prev, popup.id])}
                 className="btn-primary w-full mt-6 py-3 rounded-xl font-extrabold"
               >
@@ -872,7 +907,7 @@ export default function StoreFront(props: Props) {
         );
       })}
 
-    {/* ---------- Orders Modal ---------- */}
+      {/* ---------- Orders Modal ---------- */}
       {showOrders && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => { setShowOrders(false); setSelectedOrder(null); }}>
           <div className="bg-surface w-full max-w-2xl max-h-[85vh] rounded-2xl p-6 overflow-y-auto shadow-2xl relative" onClick={(e) => e.stopPropagation()}>
@@ -918,8 +953,8 @@ export default function StoreFront(props: Props) {
             ) : (
               <div className="mt-4 space-y-3">
                 {myOrders.map((ord) => (
-                  <div 
-                    key={ord.id} 
+                  <div
+                    key={ord.id}
                     onClick={() => setSelectedOrder(ord)}
                     className="border border-black/10 rounded-xl p-4 hover:border-primary-c cursor-pointer transition flex items-center justify-between"
                   >

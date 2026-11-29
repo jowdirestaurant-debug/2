@@ -5,6 +5,7 @@ import { Cairo } from "next/font/google";
 import { normalizeLocale } from "@/lib/i18n";
 import { getTheme } from "@/lib/themes";
 import { getSettings } from "@/lib/settings";
+import TrackingScripts from "@/components/TrackingScripts";
 import "./globals.css";
 
 const cairo = Cairo({
@@ -52,7 +53,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <head>
         <link rel="icon" href={logoUrl} />
       </head>
-      <body className={`${cairo.variable} antialiased min-h-screen`}>{children}</body>
+      <body className={`${cairo.variable} antialiased min-h-screen`}>
+        <TrackingScripts />
+        {children}
+      </body>
     </html>
   );
 }
