@@ -64,7 +64,7 @@ export default function StoreFront(props: Props) {
 
   /* Alert state for status change */
   const [alertingOrderId, setAlertingOrderId] = useState<number | null>(null);
-  const prevOrdersRef = useRef>(new Map());
+  const prevOrdersRef = useRef(new Map<number, string>());
 
   /* checkout state */
   const [checkoutOpen, setCheckoutOpen] = useState(false);
