@@ -76,6 +76,7 @@ export const categories = pgTable("categories", {
   nameEn: varchar("name_en", { length: 200 }).notNull(),
   sortOrder: integer("sort_order").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
+  isLoyaltyEligible: boolean("is_loyalty_eligible").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -93,13 +94,14 @@ export const menuItems = pgTable("menu_items", {
   imageUrl: text("image_url"),
   isAvailable: boolean("is_available").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
-  
+
   // الحقول الجديدة للإتاحة والأوقات المخصصة والتحديث التلقائي
   availabilityType: varchar("availability_type", { length: 20 }).notNull().default("all"),
   availableStartTime: varchar("available_start_time", { length: 10 }),
   availableEndTime: varchar("available_end_time", { length: 10 }),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-  
+
+  isLoyaltyEligible: boolean("is_loyalty_eligible").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -166,6 +168,8 @@ export const orders = pgTable("orders", {
   acknowledged: boolean("acknowledged").notNull().default(false),
   dispatchStatus: varchar("dispatch_status", { length: 30 }), // broadcasting | locked | null
   lockedAggregatorId: integer("locked_aggregator_id").references(() => deliveryAggregators.id, { onDelete: "set null" }),
+  loyaltyStampsAwarded: integer("loyalty_stamps_awarded").notNull().default(0),
+  loyaltyCardRedeemedId: integer("loyalty_card_redeemed_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -183,6 +187,7 @@ export const orderItems = pgTable("order_items", {
   unitPrice: numeric("unit_price", { precision: 10, scale: 3 }).notNull(),
   quantity: integer("quantity").notNull().default(1),
   lineTotal: numeric("line_total", { precision: 10, scale: 3 }).notNull(),
+  isLoyaltyReward: boolean("is_loyalty_reward").notNull().default(false),
 });
 
 export const orderDispatches = pgTable("order_dispatches", {
@@ -232,5 +237,43 @@ export const bans = pgTable("bans", {
   banType: varchar("ban_type", { length: 20 }).notNull(), // email | phone | address
   value: text("value").notNull(),
   reason: text("reason"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/* ---------------- Loyalty Program ---------------- */
+export const loyaltySettings = pgTable("loyalty_settings", {
+  id: serial("id").primaryKey(),
+  isActive: boolean("is_active").notNull().default(true),
+  requiredStamps: integer("required_stamps").notNull().default(9),
+  minOrderAmount: numeric("min_order_amount", { precision: 10, scale: 3 }).notNull().default("4.500"),
+  cardValidityDays: integer("card_validity_days").notNull().default(60),
+  reminderDaysBefore: integer("reminder_days_before").notNull().default(7),
+  whatsappEnabled: boolean("whatsapp_enabled").notNull().default(false),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const loyaltyRewardItems = pgTable("loyalty_reward_items", {
+  id: serial("id").primaryKey(),
+  itemId: integer("item_id")
+    .notNull()
+    .references(() => menuItems.id, { onDelete: "cascade" }),
+  sizeId: integer("size_id").references(() => itemSizes.id, { onDelete: "cascade" }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const customerLoyaltyCards = pgTable("customer_loyalty_cards", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  stampsCount: integer("stamps_count").notNull().default(0),
+  requiredStampsSnapshot: integer("required_stamps_snapshot").notNull().default(9),
+  status: varchar("status", { length: 20 }).notNull().default("active"), // active | completed | redeemed | expired
+  firstStampAt: timestamp("first_stamp_at"),
+  expiresAt: timestamp("expires_at"),
+  redeemedOrderId: integer("redeemed_order_id").references(() => orders.id, { onDelete: "set null" }),
+  completedNotifiedAt: timestamp("completed_notified_at"),
+  reminderSentAt: timestamp("reminder_sent_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

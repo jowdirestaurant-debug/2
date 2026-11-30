@@ -48,26 +48,27 @@ export default function MenuManager({ locale, role = "superadmin" }: { locale: L
   };
 
   const openItem = (item: Row | null) => {
-    if (isStaff) return; // منع الموظف من التعديل الكامل
+    if (isStaff) return;
     setError("");
     if (item) {
-      setForm({ ...item });
+      setForm({ ...item, isLoyaltyEligible: item.isLoyaltyEligible !== false });
       setEditItem(item);
     } else {
-      setForm({ 
-        categoryId: cats[0]?.id ?? "", 
-        nameAr: "", 
-        nameEn: "", 
-        descriptionAr: "", 
-        descriptionEn: "", 
-        basePrice: "", 
-        discountPercent: "0", 
-        imageUrl: "", 
-        isAvailable: true, 
+      setForm({
+        categoryId: cats[0]?.id ?? "",
+        nameAr: "",
+        nameEn: "",
+        descriptionAr: "",
+        descriptionEn: "",
+        basePrice: "",
+        discountPercent: "0",
+        imageUrl: "",
+        isAvailable: true,
+        isLoyaltyEligible: true,
         sortOrder: 0,
         availabilityType: "all",
         availableStartTime: "",
-        availableEndTime: ""
+        availableEndTime: "",
       });
       setEditItem({ __new: true });
     }
@@ -138,6 +139,7 @@ export default function MenuManager({ locale, role = "superadmin" }: { locale: L
             { key: "nameEn", ar: "الاسم (إنجليزي)", en: "Name (EN)", type: "text", required: true },
             { key: "parentId", ar: "القسم الرئيسي", en: "Parent category", type: "select", options: cats.map((c) => ({ value: c.id, label: ar ? c.nameAr : c.nameEn })), table: false },
             { key: "sortOrder", ar: "الترتيب", en: "Sort order", type: "number" },
+            { key: "isLoyaltyEligible", ar: "مشمول في الولاء والخصم", en: "Loyalty & Discount", type: "checkbox" },
             { key: "isActive", ar: "مفعل", en: "Active", type: "checkbox" },
           ]}
         />
@@ -163,6 +165,8 @@ export default function MenuManager({ locale, role = "superadmin" }: { locale: L
         <div className="grid md:grid-cols-2 gap-3">
           {filtered.map((item) => {
             const itemSizes = sizes.filter((s) => s.itemId === item.id);
+            const itemCat = cats.find((c) => c.id === item.categoryId);
+            const loyaltyExcluded = item.isLoyaltyEligible === false || itemCat?.isLoyaltyEligible === false;
             return (
               <div key={item.id} className={`border rounded-xl p-3 flex gap-3 ${item.isAvailable ? "border-black/10" : "border-red-200 bg-red-50/40"}`}>
                 <div className="h-16 w-16 rounded-lg bg-black/5 overflow-hidden flex items-center justify-center text-2xl shrink-0">
@@ -174,13 +178,18 @@ export default function MenuManager({ locale, role = "superadmin" }: { locale: L
                 <div className="flex-1 min-w-0">
                   <div className="font-bold text-sm">{ar ? item.nameAr : item.nameEn}</div>
                   <div className="text-xs text-muted-c">
-                    {cats.find((c) => c.id === item.categoryId) ? (ar ? cats.find((c) => c.id === item.categoryId)!.nameAr : cats.find((c) => c.id === item.categoryId)!.nameEn) : "—"}
+                    {itemCat ? (ar ? itemCat.nameAr : itemCat.nameEn) : "—"}
                     {" · "}{Number(item.basePrice).toFixed(3)}
                     {Number(item.discountPercent) > 0 && <span className="text-green-600"> · -{Number(item.discountPercent)}%</span>}
                     {" · "}{itemSizes.length} {lbl("أحجام", "sizes")}
                     {item.availabilityType === "custom" && item.availableStartTime && item.availableEndTime && (
                       <span className="text-amber-600 block mt-0.5">
                         🕒 {lbl("مخصص:", "Custom:")} {item.availableStartTime} - {item.availableEndTime}
+                      </span>
+                    )}
+                    {loyaltyExcluded && (
+                      <span className="text-red-500 font-bold block mt-0.5">
+                        🚫 {lbl("مستثنى من الولاء والخصم", "Excluded from loyalty & discounts")}
                       </span>
                     )}
                   </div>
@@ -251,22 +260,22 @@ export default function MenuManager({ locale, role = "superadmin" }: { locale: L
                   <div className="grid grid-cols-2 gap-3 pt-2">
                     <div>
                       <label className="text-[11px] font-bold text-muted-c block mb-1">{lbl("وقت البداية", "Start Time")}</label>
-                      <input 
-                        type="time" 
-                        value={form.availableStartTime ?? ""} 
-                        onChange={(e) => setForm((p: Row) => ({ ...p, availableStartTime: e.target.value }))} 
-                        className={input} 
-                        dir="ltr" 
+                      <input
+                        type="time"
+                        value={form.availableStartTime ?? ""}
+                        onChange={(e) => setForm((p: Row) => ({ ...p, availableStartTime: e.target.value }))}
+                        className={input}
+                        dir="ltr"
                       />
                     </div>
                     <div>
                       <label className="text-[11px] font-bold text-muted-c block mb-1">{lbl("وقت النهاية", "End Time")}</label>
-                      <input 
-                        type="time" 
-                        value={form.availableEndTime ?? ""} 
-                        onChange={(e) => setForm((p: Row) => ({ ...p, availableEndTime: e.target.value }))} 
-                        className={input} 
-                        dir="ltr" 
+                      <input
+                        type="time"
+                        value={form.availableEndTime ?? ""}
+                        onChange={(e) => setForm((p: Row) => ({ ...p, availableEndTime: e.target.value }))}
+                        className={input}
+                        dir="ltr"
                       />
                     </div>
                   </div>
@@ -294,9 +303,23 @@ export default function MenuManager({ locale, role = "superadmin" }: { locale: L
                   {form.imageUrl && <button onClick={() => setForm((p: Row) => ({ ...p, imageUrl: "" }))} className="text-red-500 text-xs font-bold">✕</button>}
                 </div>
               </div>
-              <button onClick={() => setForm((p: Row) => ({ ...p, isAvailable: !p.isAvailable }))} className={`px-4 py-1.5 rounded-full text-xs font-bold ${form.isAvailable ? "bg-green-500 text-white" : "bg-red-100 text-red-600"}`}>
-                {form.isAvailable ? lbl("متاح", "Available") : lbl("غير متاح", "Unavailable")}
-              </button>
+
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => setForm((p: Row) => ({ ...p, isAvailable: !p.isAvailable }))} className={`px-4 py-1.5 rounded-full text-xs font-bold ${form.isAvailable ? "bg-green-500 text-white" : "bg-red-100 text-red-600"}`}>
+                  {form.isAvailable ? lbl("متاح", "Available") : lbl("غير متاح", "Unavailable")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((p: Row) => ({ ...p, isLoyaltyEligible: p.isLoyaltyEligible === false }))}
+                  className={`px-4 py-1.5 rounded-full text-xs font-bold ${
+                    form.isLoyaltyEligible !== false ? "bg-amber-600 text-white" : "bg-red-100 text-red-600"
+                  }`}
+                >
+                  {form.isLoyaltyEligible !== false
+                    ? lbl("🎁 مشمول في الولاء والخصم", "🎁 Loyalty & Discount Eligible")
+                    : lbl("🚫 مستثنى (ماء / مشروبات)", "🚫 Excluded (Water / Drinks)")}
+                </button>
+              </div>
             </div>
             {error && <div className="mt-3 text-sm font-bold text-red-500">{error}</div>}
             <div className="flex gap-2 mt-5">

@@ -16,9 +16,11 @@ import {
   orders,
   orderItems,
   users,
+  customerLoyaltyCards,
 } from "@/db/schema";
 import { eq, desc, asc, and, gte, lte, inArray, sql } from "drizzle-orm";
 import { getSessionStaff, hashPassword } from "@/lib/auth";
+import { awardLoyaltyStampsForOrder } from "@/lib/loyalty";
 
 export const dynamic = "force-dynamic";
 
@@ -163,6 +165,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           parentId: body.parentId ? Number(body.parentId) : null,
           sortOrder: Number(body.sortOrder) || 0,
           isActive: body.isActive !== false,
+          isLoyaltyEligible: body.isLoyaltyEligible !== false,
         }).returning();
         return NextResponse.json({ data: row });
       }
@@ -179,6 +182,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           availabilityType: body.availabilityType || "all",
           availableStartTime: body.availableStartTime || null,
           availableEndTime: body.availableEndTime || null,
+          isLoyaltyEligible: body.isLoyaltyEligible !== false,
           updatedAt: new Date(),
         }).returning();
         return NextResponse.json({ data: row });
@@ -201,9 +205,9 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
       case "regions": {
         const [row] = await db.insert(regions).values({
-          governorateId: Number(body.governorateId), 
-          nameAr: body.nameAr, 
-          nameEn: body.nameEn, 
+          governorateId: Number(body.governorateId),
+          nameAr: body.nameAr,
+          nameEn: body.nameEn,
           deliveryFee: body.deliveryFee === null || body.deliveryFee === "" || body.deliveryFee === undefined ? null : String(Number(body.deliveryFee)),
           minOrderAmount: body.minOrderAmount === null || body.minOrderAmount === "" || body.minOrderAmount === undefined ? "0" : String(Number(body.minOrderAmount)),
           isActive: body.isActive !== false,
@@ -296,11 +300,17 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
     switch (resource) {
       case "categories": {
-        const [row] = await db.update(categories).set({
-          nameAr: body.nameAr, nameEn: body.nameEn,
+        const set: Partial<typeof categories.$inferInsert> = {
+          nameAr: body.nameAr,
+          nameEn: body.nameEn,
           parentId: body.parentId ? Number(body.parentId) : null,
-          sortOrder: Number(body.sortOrder) || 0, isActive: body.isActive !== false,
-        }).where(eq(categories.id, id)).returning();
+          sortOrder: Number(body.sortOrder) || 0,
+          isActive: body.isActive !== false,
+        };
+        if (body.isLoyaltyEligible !== undefined) {
+          set.isLoyaltyEligible = !!body.isLoyaltyEligible;
+        }
+        const [row] = await db.update(categories).set(set).where(eq(categories.id, id)).returning();
         return NextResponse.json({ data: row });
       }
       case "items": {
@@ -318,7 +328,8 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         if (body.availabilityType !== undefined) set.availabilityType = body.availabilityType;
         if (body.availableStartTime !== undefined) set.availableStartTime = body.availableStartTime || null;
         if (body.availableEndTime !== undefined) set.availableEndTime = body.availableEndTime || null;
-        
+        if (body.isLoyaltyEligible !== undefined) set.isLoyaltyEligible = !!body.isLoyaltyEligible;
+
         // تحديث وقت التعديل لضمان إعادة الإتاحة التلقائية في اليوم التالي إذا أُغلق الطبق
         set.updatedAt = new Date();
 
@@ -344,9 +355,9 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       }
       case "regions": {
         const [row] = await db.update(regions).set({
-          governorateId: Number(body.governorateId), 
-          nameAr: body.nameAr, 
-          nameEn: body.nameEn, 
+          governorateId: Number(body.governorateId),
+          nameAr: body.nameAr,
+          nameEn: body.nameEn,
           deliveryFee: body.deliveryFee === null || body.deliveryFee === "" || body.deliveryFee === undefined ? null : String(Number(body.deliveryFee)),
           minOrderAmount: body.minOrderAmount === null || body.minOrderAmount === "" || body.minOrderAmount === undefined ? "0" : String(Number(body.minOrderAmount)),
           isActive: body.isActive !== false,
@@ -384,7 +395,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       }
       case "staff": {
         if (member.role !== "superadmin" && member.id !== id) return bad("forbidden", 403);
-        
+
         const [targetStaff] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
         if (targetStaff?.username === "moosameftah" && member.id !== id) {
           return bad("cannot_modify_superadmin", 403);
@@ -422,6 +433,28 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         if (body.paymentStatus !== undefined) set.paymentStatus = body.paymentStatus;
         if (body.acknowledged !== undefined) set.acknowledged = !!body.acknowledged;
         const [row] = await db.update(orders).set(set).where(eq(orders.id, id)).returning();
+
+        // احتساب أختام الولاء تلقائياً فور اكتمال الطلب
+        if (row?.status === "completed") {
+          await awardLoyaltyStampsForOrder(row.id).catch((err) =>
+            console.error("[admin:loyalty:award]", err)
+          );
+        }
+
+        // إعادة البطاقة المكتملة للعميل تلقائياً في حال إلغاء طلب الوجبة المجانية
+        if (row?.status === "cancelled" && row.loyaltyCardRedeemedId) {
+          await db
+            .update(customerLoyaltyCards)
+            .set({ status: "completed", redeemedOrderId: null })
+            .where(
+              and(
+                eq(customerLoyaltyCards.id, row.loyaltyCardRedeemedId),
+                eq(customerLoyaltyCards.status, "redeemed")
+              )
+            )
+            .catch((err) => console.error("[admin:loyalty:restore]", err));
+        }
+
         return NextResponse.json({ data: row });
       }
       case "orders-ack": {

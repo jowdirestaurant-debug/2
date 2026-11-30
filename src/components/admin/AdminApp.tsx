@@ -5,6 +5,7 @@ import { getDict, type Locale } from "@/lib/i18n";
 import ResourceManager, { type Row } from "./ResourceManager";
 import MenuManager from "./MenuManager";
 import SettingsPanel from "./SettingsPanel";
+import LoyaltyManager from "./LoyaltyManager";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -16,6 +17,7 @@ const ALL_TABS = [
   { id: "menu", ar: "القائمة والأطباق", en: "Menu & Dishes", icon: "🍽️", roles: ["superadmin", "manager", "staff"] },
   { id: "geo", ar: "المحافظات والمناطق", en: "Governorates & Regions", icon: "🗺️", roles: ["superadmin", "manager"] },
   { id: "promos", ar: "أكواد الخصم", en: "Promo Codes", icon: "🏷️", roles: ["superadmin", "manager"] },
+  { id: "loyalty", ar: "بطاقات الولاء", en: "Loyalty Cards", icon: "🎁", roles: ["superadmin", "manager"] },
   { id: "popups", ar: "النوافذ الإعلانية", en: "Popups", icon: "📢", roles: ["superadmin", "manager"] },
   { id: "aggregators", ar: "شركات التوصيل", en: "Delivery Apps", icon: "🛵", roles: ["superadmin", "manager"] },
   { id: "customers", ar: "العملاء والحظر", en: "Customers & Bans", icon: "👥", roles: ["superadmin", "manager"] },
@@ -324,9 +326,16 @@ export default function AdminApp({ locale, initialStaff }: { locale: Locale; ini
                     {(selectedAdminOrder.items ?? []).map((it: any, idx: number) => (
                       <div key={idx} className="flex justify-between items-center text-sm border-b border-black/5 pb-2">
                         <div>
-                          <div className="font-bold">
-                            {ar ? it.nameAr : it.nameEn} 
-                            {(ar ? it.sizeNameAr : it.sizeNameEn) && <span className="text-muted-c font-normal"> ({ar ? it.sizeNameAr : it.sizeNameEn})</span>}
+                          <div className="font-bold flex flex-wrap items-center gap-1">
+                            <span>
+                              {ar ? it.nameAr : it.nameEn}
+                              {(ar ? it.sizeNameAr : it.sizeNameEn) && <span className="text-muted-c font-normal"> ({ar ? it.sizeNameAr : it.sizeNameEn})</span>}
+                            </span>
+                            {it.isLoyaltyReward && (
+                              <span className="ms-1 text-[11px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+                                🎁 {ar ? "وجبة ولاء مجانية" : "Free Loyalty Meal"}
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-muted-c">{ar ? "الكمية:" : "Qty:"} {it.quantity}</div>
                         </div>
@@ -351,6 +360,12 @@ export default function AdminApp({ locale, initialStaff }: { locale: Locale; ini
                     <span>{t.total}:</span>
                     <span className="text-accent-c">{selectedAdminOrder.total} {t.currency}</span>
                   </div>
+                  {Number(selectedAdminOrder.loyaltyStampsAwarded) > 0 && (
+                    <div className="flex justify-between text-xs font-bold text-emerald-700 pt-1">
+                      <span>🏅 {ar ? "أختام الولاء المكتسبة" : "Loyalty Stamps Earned"}</span>
+                      <span>+{selectedAdminOrder.loyaltyStampsAwarded}</span>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -479,19 +494,19 @@ export default function AdminApp({ locale, initialStaff }: { locale: Locale; ini
               ]}
             />
             <ResourceManager
-    resource="regions"
-    titleAr="المناطق ورسوم التوصيل"
-    titleEn="Regions & Delivery Fees"
-    locale={locale}
-    fields={[
-      { key: "governorateId", ar: "المحافظة", en: "Governorate", type: "select", options: govs.map((g) => ({ value: g.id, label: ar ? g.nameAr : g.nameEn })), required: true },
-      { key: "nameAr", ar: "الاسم (عربي)", en: "Name (AR)", type: "text", required: true },
-      { key: "nameEn", ar: "الاسم (إنجليزي)", en: "Name (EN)", type: "text", required: true },
-      { key: "deliveryFee", ar: "رسوم التوصيل للمنطقة (د.ب) - اختياري", en: "Delivery Fee (BHD) - Optional", type: "number" },
-      { key: "minOrderAmount", ar: "الحد الأدنى للطلب (د.ب)", en: "Min Order Amount (BHD)", type: "number" },
-      { key: "isActive", ar: "مفعلة", en: "Active", type: "checkbox" },
-    ]}
-  />
+              resource="regions"
+              titleAr="المناطق ورسوم التوصيل"
+              titleEn="Regions & Delivery Fees"
+              locale={locale}
+              fields={[
+                { key: "governorateId", ar: "المحافظة", en: "Governorate", type: "select", options: govs.map((g) => ({ value: g.id, label: ar ? g.nameAr : g.nameEn })), required: true },
+                { key: "nameAr", ar: "الاسم (عربي)", en: "Name (AR)", type: "text", required: true },
+                { key: "nameEn", ar: "الاسم (إنجليزي)", en: "Name (EN)", type: "text", required: true },
+                { key: "deliveryFee", ar: "رسوم التوصيل للمنطقة (د.ب) - اختياري", en: "Delivery Fee (BHD) - Optional", type: "number" },
+                { key: "minOrderAmount", ar: "الحد الأدنى للطلب (د.ب)", en: "Min Order Amount (BHD)", type: "number" },
+                { key: "isActive", ar: "مفعلة", en: "Active", type: "checkbox" },
+              ]}
+            />
           </div>
         )}
 
@@ -514,6 +529,9 @@ export default function AdminApp({ locale, initialStaff }: { locale: Locale; ini
             ]}
           />
         )}
+
+        {/* ---------------- LOYALTY ---------------- */}
+        {tab === "loyalty" && me.role !== "staff" && <LoyaltyManager locale={locale} />}
 
         {/* ---------------- POPUPS ---------------- */}
         {tab === "popups" && me.role !== "staff" && (

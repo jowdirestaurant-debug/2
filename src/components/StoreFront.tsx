@@ -1,4 +1,5 @@
 "use client";
+import MenuCatalogModal from "@/components/MenuCatalogModal";
 import { isRestaurantOpen } from "@/lib/openingHours";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getDict, type Locale } from "@/lib/i18n";
@@ -7,6 +8,12 @@ import {
   trackInitiateCheckout,
   trackPurchase,
 } from "@/lib/tracking";
+import {
+  LoyaltyCardSection,
+  RewardPickerModal,
+  type LoyaltyData,
+  type LoyaltyRewardOption,
+} from "./LoyaltyCardSection";
 
 /* ---------- Types ---------- */
 type Category = { id: number; parentId: number | null; nameAr: string; nameEn: string; sortOrder: number; isActive: boolean };
@@ -20,11 +27,11 @@ type Item = {
 type Gov = { id: number; nameAr: string; nameEn: string };
 type Region = { id: number; governorateId: number; nameAr: string; nameEn: string; deliveryFee?: string | number | null; minOrderAmount?: string | number | null };
 type Popup = { id: number; titleAr: string; titleEn: string; bodyAr: string | null; bodyEn: string | null; imageUrl: string | null };
-type CartLine = { itemId: number; sizeId: number | null; quantity: number };
+type CartLine = { itemId: number; sizeId: number | null; quantity: number; isLoyaltyReward?: boolean; rewardId?: number };
 type Me = { id: number; fullName: string; email: string; phone: string; governorateId: number | null; regionId: number | null; addressDetails: string | null } | null;
 type MyOrder = {
   id: number; orderNumber: string; status: string; orderType: string; total: string; createdAt: string;
-  items: { id: number; nameAr: string; nameEn: string; sizeNameAr: string | null; sizeNameEn: string | null; quantity: number; lineTotal: string }[];
+  items: { id: number; nameAr: string; nameEn: string; sizeNameAr: string | null; sizeNameEn: string | null; quantity: number; lineTotal: string; isLoyaltyReward?: boolean }[];
 };
 
 type Props = {
@@ -51,6 +58,7 @@ export default function StoreFront(props: Props) {
   const C = useCallback((key: string, fallback = "") => (content[key] ? (ar ? content[key].ar : content[key].en) : fallback), [content, ar]);
 
   const [activeCat, setActiveCat] = useState<number | 0>(0);
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [modalItem, setModalItem] = useState<Item | null>(null);
@@ -61,6 +69,11 @@ export default function StoreFront(props: Props) {
   const [showOrders, setShowOrders] = useState(false);
   const [myOrders, setMyOrders] = useState<MyOrder[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<MyOrder | null>(null);
+
+  /* Loyalty state */
+  const [loyalty, setLoyalty] = useState<LoyaltyData | null>(null);
+  const [rewardModalOpen, setRewardModalOpen] = useState(false);
+  const rewardPromptShownRef = useRef(false);
 
   /* Alert state for status change */
   const [alertingOrderId, setAlertingOrderId] = useState<number | null>(null);
@@ -86,11 +99,12 @@ export default function StoreFront(props: Props) {
 
   const playAlertSound = () => {
     try {
-      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime); // نغمة التنبيه
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
       gain.gain.setValueAtTime(0.2, ctx.currentTime);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -98,6 +112,22 @@ export default function StoreFront(props: Props) {
       osc.stop(ctx.currentTime + 0.5);
     } catch {}
   };
+
+  const fetchLoyalty = useCallback(async (allowAutoPopup = false) => {
+    try {
+      const res = await fetch("/api/loyalty");
+      if (!res.ok) return;
+      const d: LoyaltyData = await res.json();
+      setLoyalty(d);
+      if (allowAutoPopup && d.loggedIn && d.hasRewardReady && !rewardPromptShownRef.current) {
+        rewardPromptShownRef.current = true;
+        setRewardModalOpen(true);
+      }
+      if (!d.loggedIn || !d.hasRewardReady) {
+        setCart((prev) => (prev.some((l) => l.isLoyaltyReward) ? prev.filter((l) => !l.isLoyaltyReward) : prev));
+      }
+    } catch {}
+  }, []);
 
   const fetchOrdersSilent = useCallback(async () => {
     try {
@@ -143,6 +173,10 @@ export default function StoreFront(props: Props) {
         prevOrdersRef.current.set(newOrder.id, newOrder.status);
       });
 
+      if (statusChanged && me) {
+        fetchLoyalty(false);
+      }
+
       setMyOrders(ordersList);
 
       if (selectedOrder) {
@@ -150,7 +184,7 @@ export default function StoreFront(props: Props) {
         if (updatedSelected) setSelectedOrder(updatedSelected);
       }
     } catch {}
-  }, [me, selectedOrder]);
+  }, [me, selectedOrder, fetchLoyalty]);
 
   useEffect(() => {
     try {
@@ -171,13 +205,20 @@ export default function StoreFront(props: Props) {
         }
       })
       .catch(() => {});
-  }, []);
+    fetchLoyalty(true);
+  }, [fetchLoyalty]);
 
   useEffect(() => {
     localStorage.setItem("jowdi_cart", JSON.stringify(cart));
   }, [cart]);
 
-  // Polling للتحقق من تحديثات حالة الطلب كل 10 ثوانٍ
+  const hasRewardInCart = useMemo(() => cart.some((l) => l.isLoyaltyReward), [cart]);
+  useEffect(() => {
+    if (hasRewardInCart && orderType === "delivery") {
+      setOrderType("takeaway");
+    }
+  }, [hasRewardInCart, orderType]);
+
   useEffect(() => {
     fetchOrdersSilent();
     const interval = setInterval(fetchOrdersSilent, 10000);
@@ -221,7 +262,7 @@ export default function StoreFront(props: Props) {
     });
 
     setCart((prev) => {
-      const existing = prev.find((l) => l.itemId === item.id && l.sizeId === sizeId);
+      const existing = prev.find((l) => !l.isLoyaltyReward && l.itemId === item.id && l.sizeId === sizeId);
       if (existing) {
         return prev.map((l) => (l === existing ? { ...l, quantity: l.quantity + qty } : l));
       }
@@ -231,14 +272,34 @@ export default function StoreFront(props: Props) {
     setCartOpen(true);
   };
 
+  const selectLoyaltyReward = (reward: LoyaltyRewardOption) => {
+    setCart((prev) => {
+      const withoutPrevReward = prev.filter((l) => !l.isLoyaltyReward);
+      return [
+        ...withoutPrevReward,
+        {
+          itemId: reward.itemId,
+          sizeId: reward.sizeId,
+          quantity: 1,
+          isLoyaltyReward: true,
+          rewardId: reward.rewardId,
+        },
+      ];
+    });
+    setOrderType("takeaway");
+    setRewardModalOpen(false);
+    setCartOpen(true);
+  };
+
   const cartDetails = useMemo(() => {
     return cart
       .map((line) => {
         const item = items.find((i) => i.id === line.itemId);
         if (!item) return null;
         const size = line.sizeId ? sizes.find((s) => s.id === line.sizeId) ?? null : null;
-        const unit = effectivePrice(item, line.sizeId);
-        return { line, item, size, unit, total: unit * line.quantity };
+        const unit = line.isLoyaltyReward ? 0 : effectivePrice(item, line.sizeId);
+        const qty = line.isLoyaltyReward ? 1 : line.quantity;
+        return { line, item, size, unit, total: unit * qty };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [cart, items, sizes, effectivePrice]);
@@ -258,7 +319,6 @@ export default function StoreFront(props: Props) {
     });
 
   const subtotal = cartDetails.reduce((s, l) => s + l.total, 0);
-  // قراءة سعر التوصيل المخصص للمنطقة المختارة، وفي حال عدم وجوده يتم استخدام السعر الأساسي
   const selectedRegionObj = useMemo(() => {
     if (!regionId) return null;
     return regions.find((r) => r.id === Number(regionId)) ?? null;
@@ -272,7 +332,7 @@ export default function StoreFront(props: Props) {
   }, [selectedRegionObj, settings.delivery_fee_base]);
   const shareEnabled = settings.delivery_share_enabled === "1";
   const customerShare = shareEnabled ? Number(settings.delivery_customer_share_percent || "50") : 100;
-  const deliveryFeeCustomer = orderType === "delivery" ? (deliveryFeeBase * customerShare) / 100 : 0;
+  const deliveryFeeCustomer = orderType === "delivery" && !hasRewardInCart ? (deliveryFeeBase * customerShare) / 100 : 0;
   const discountAmount = promoResult ? promoResult.amount : 0;
   const grandTotal = Math.max(0, subtotal - discountAmount) + deliveryFeeCustomer;
 
@@ -282,12 +342,18 @@ export default function StoreFront(props: Props) {
     const res = await fetch("/api/orders", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: promo, subtotal }),
+      body: JSON.stringify({ code: promo, subtotal, lines: cart }),
     });
     const d = await res.json();
     if (d.valid) {
       setPromoResult({ code: d.code, amount: d.amount });
-      setPromoMsg(t.promoApplied);
+      setPromoMsg(
+        d.amount === 0
+          ? ar
+            ? "الكود صالح ولكن الأصناف في السلة غير مشمولة بالخصم (الماء/المشروبات أو الوجبة المجانية)"
+            : "Code valid, but items in cart are excluded from discount"
+          : t.promoApplied
+      );
     } else {
       setPromoResult(null);
       setPromoMsg(t.promoInvalid);
@@ -344,6 +410,15 @@ export default function StoreFront(props: Props) {
       return;
     }
 
+    if (hasRewardInCart && orderType === "delivery") {
+      setErrorMsg(
+        ar
+          ? "الوجبة المجانية متاحة للاستلام من الفرع أو الأكل في الصالة فقط ولا تشمل التوصيل"
+          : "The free loyalty meal is available for Takeaway or Dine-in only"
+      );
+      return;
+    }
+
     if (!name.trim() || !phone.trim()) {
       setErrorMsg(t.requiredFields);
       return;
@@ -371,14 +446,15 @@ export default function StoreFront(props: Props) {
           customerPhone: phone,
           customerEmail: email || undefined,
           orderType,
-          governorateId: govId || undefined,
-          regionId: regionId || undefined,
-          addressDetails: address || undefined,
-          paymentMethod: payment,
+          governorateId: orderType === "delivery" ? govId || undefined : undefined,
+          regionId: orderType === "delivery" ? regionId || undefined : undefined,
+          addressDetails: orderType === "delivery" ? address || undefined : undefined,
+          paymentMethod: grandTotal === 0 && hasRewardInCart ? "cash" : payment,
           promoCode: promoResult?.code,
           notes,
           locale,
           lines: cart,
+          loyaltyCardId: hasRewardInCart ? loyalty?.completedCards?.[0]?.id : undefined,
         }),
       });
       const d = await res.json();
@@ -397,10 +473,24 @@ export default function StoreFront(props: Props) {
         setPromoResult(null);
         setPromo("");
         fetchOrdersSilent();
+        fetchLoyalty(false);
       } else if (d.error === "banned") {
         setErrorMsg(t.banned);
       } else if (d.error === "promo_invalid") {
         setErrorMsg(t.promoInvalid);
+      } else if (d.error === "reward_delivery_not_allowed") {
+        setErrorMsg(
+          ar
+            ? "الوجبة المجانية متاحة للاستلام أو الصالة فقط ولا تشمل التوصيل"
+            : "Free meal is for Takeaway or Dine-in only"
+        );
+      } else if (d.error === "no_completed_loyalty_card" || d.error === "invalid_loyalty_reward") {
+        setErrorMsg(
+          ar
+            ? "تعذر التحقق من بطاقة الولاء أو الوجبة المختارة. يرجى التحديث والمحاولة مجدداً"
+            : "Could not verify loyalty card or reward. Please refresh and try again"
+        );
+        fetchLoyalty(false);
       } else {
         setErrorMsg(ar ? "حدث خطأ، حاول مرة أخرى" : "Something went wrong, please try again");
       }
@@ -428,10 +518,10 @@ export default function StoreFront(props: Props) {
     return h * 60 + m;
   };
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const isItemTimeValid = (item: any) => {
     let availableStatus = item.isAvailable;
 
-    // إذا كان غير متاح، نتحقق من تاريخ آخر تحديث؛ إذا كان في يوم سابق، يعود متاحاً تلقائياً اليوم
     if (!availableStatus && item.updatedAt) {
       const updateDate = new Date(item.updatedAt);
       const today = new Date();
@@ -446,7 +536,6 @@ export default function StoreFront(props: Props) {
 
     if (!availableStatus) return false;
 
-    // إذا كان نوع التوافر مخصصاً ولديه أوقات محددة
     if (item.availabilityType === "custom" && item.availableStartTime && item.availableEndTime) {
       const startMins = parseMins(item.availableStartTime);
       const endMins = parseMins(item.availableEndTime);
@@ -457,7 +546,6 @@ export default function StoreFront(props: Props) {
       return currentMins >= startMins && currentMins <= endMins;
     }
 
-    // افتراضياً: متوفر طوال فترات عمل المطعم العامة
     return true;
   };
 
@@ -473,16 +561,33 @@ export default function StoreFront(props: Props) {
   const heroImage = settings.hero_image || "/hero.jpg";
   const logo = settings.logo_url || "/logo.png";
   const currency = t.currency;
+  void isRestaurantOpen;
+  void alertingOrderId;
 
   return (
     <div className="min-h-screen">
+      {/* ---------- شريط تهنئة فوري عند توفر وجبة مجانية ---------- */}
+      {loyalty?.loggedIn && loyalty.hasRewardReady && (
+        <div className="bg-amber-400 text-black px-4 py-2.5 text-center text-xs sm:text-sm font-extrabold flex flex-wrap items-center justify-center gap-3">
+          <span>
+            🎉 {ar ? "مبروك! وجبتك المجانية من بطاقة ولاء الجودي جاهزة للاستلام!" : "Congrats! Your free Jowdi Loyalty meal is ready to claim!"}
+          </span>
+          <button
+            type="button"
+            onClick={() => setRewardModalOpen(true)}
+            className="bg-black text-white px-4 py-1 rounded-full text-xs font-extrabold hover:bg-black/80 transition"
+          >
+            {ar ? "🎁 استلمها الآن" : "🎁 Claim Now"}
+          </button>
+        </div>
+      )}
+
       {/* ---------- Header ---------- */}
       <header className="sticky top-0 z-40 bg-surface/95 backdrop-blur border-b border-black/5 shadow-sm">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={logo} alt={t.brand} className="h-10 w-auto object-contain" />
-            {/* إخفاء الاسم النصي في الجوال وإظهاره في الشاشات المتوسطة فأكبر */}
             <div className="hidden sm:block">
               <div className="font-extrabold text-primary-c leading-5">{t.brand}</div>
               <div className="text-xs text-muted-c">{ar ? "Jowdi Restaurant" : "مطعم الجودي"}</div>
@@ -491,6 +596,11 @@ export default function StoreFront(props: Props) {
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-semibold">
             <a href="#home" className="hover:text-accent-c">{t.home}</a>
+            {loyalty?.settings.isActive && (
+              <a href="#loyalty" className="hover:text-accent-c text-accent-c font-bold">
+                🎁 {ar ? "بطاقة الولاء" : "Loyalty"}
+              </a>
+            )}
             <a href="#menu" className="hover:text-accent-c">{t.menu}</a>
             <a href="#about" className="hover:text-accent-c">{t.about}</a>
             <a href="#contact" className="hover:text-accent-c">{t.contact}</a>
@@ -531,11 +641,29 @@ export default function StoreFront(props: Props) {
         <div className="relative z-10 px-4 py-24 text-white max-w-3xl">
           <h1 className="text-4xl md:text-6xl font-extrabold drop-shadow-lg">{C("hero_title", t.brand)}</h1>
           <p className="mt-5 text-lg md:text-2xl opacity-95 leading-relaxed">{C("hero_subtitle", t.tagline)}</p>
-          <a href="#menu" className="inline-block mt-8 btn-accent px-10 py-4 rounded-full text-lg font-extrabold shadow-xl hover:scale-105 transition">
-            {t.heroCta}
-          </a>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <a href="#menu" className="inline-block btn-accent px-8 sm:px-10 py-3.5 sm:py-4 rounded-full text-base sm:text-lg font-extrabold shadow-xl hover:scale-105 transition">
+              {t.heroCta}
+            </a>
+            <button
+              type="button"
+              onClick={() => setCatalogOpen(true)}
+              className="px-6 sm:px-8 py-3.5 sm:py-4 rounded-full text-base sm:text-lg font-extrabold border border-white/40 bg-black/35 hover:bg-black/50 text-white shadow-lg transition inline-flex items-center gap-2"
+            >
+              <span>📖</span>
+              <span>{ar ? "تصفح القائمة والأسعار" : "Browse Menu & Prices"}</span>
+            </button>
+          </div>
         </div>
       </section>
+
+      {/* ---------- Loyalty Stamp Card ---------- */}
+      <LoyaltyCardSection
+        locale={locale}
+        loyalty={loyalty}
+        hasRewardInCart={hasRewardInCart}
+        onOpenRewardPicker={() => setRewardModalOpen(true)}
+      />
 
       {/* ---------- Menu ---------- */}
       <section id="menu" className="max-w-6xl mx-auto px-4 py-16">
@@ -634,7 +762,7 @@ export default function StoreFront(props: Props) {
         <div className="text-center mt-8 opacity-60 text-xs">{C("footer_text", "")}</div>
       </footer>
 
-      {/* Hidden admin access button (bottom-left, same color as background) */}
+      {/* Hidden admin access button */}
       <a
         href="/admin"
         aria-label="admin"
@@ -643,6 +771,26 @@ export default function StoreFront(props: Props) {
       >
         .
       </a>
+
+      {/* ---------- Browse Menu Modal (View Only) ---------- */}
+      <MenuCatalogModal
+        open={catalogOpen}
+        onClose={() => setCatalogOpen(false)}
+        locale={locale}
+        categories={categories}
+        items={items}
+        sizes={sizes}
+      />
+
+      {/* ---------- Reward Picker Modal ---------- */}
+      <RewardPickerModal
+        open={rewardModalOpen}
+        locale={locale}
+        rewards={loyalty?.rewardOptions ?? []}
+        requiredStamps={loyalty?.settings.requiredStamps ?? 9}
+        onSelect={selectLoyaltyReward}
+        onClose={() => setRewardModalOpen(false)}
+      />
 
       {/* ---------- Item size modal ---------- */}
       {modalItem && (
@@ -706,25 +854,59 @@ export default function StoreFront(props: Props) {
                 </button>
               </div>
             ) : cart.length === 0 ? (
-              <div className="text-center py-20 text-muted-c">
-                <div className="text-6xl mb-4">🛒</div>
-                {t.emptyCart}
+              <div className="text-center py-20 text-muted-c space-y-4">
+                <div className="text-6xl">🛒</div>
+                <div>{t.emptyCart}</div>
+                {loyalty?.loggedIn && loyalty.hasRewardReady && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCartOpen(false);
+                      setRewardModalOpen(true);
+                    }}
+                    className="btn-accent px-5 py-2.5 rounded-full text-sm font-extrabold"
+                  >
+                    🎁 {ar ? "استلم وجبتك المجانية الآن" : "Claim Your Free Meal Now"}
+                  </button>
+                )}
               </div>
             ) : (
               <>
                 <div className="mt-4 space-y-3">
                   {cartDetails.map(({ line, item, size, unit, total }, idx) => (
-                    <div key={idx} className="flex items-center gap-3 border border-black/5 rounded-xl p-3">
-                      <div className="flex-1">
-                        <div className="font-bold text-sm">{L(item)}{size && <span className="text-muted-c font-normal"> — {L(size)}</span>}</div>
-                        <div className="text-xs text-muted-c">{price(unit)} {currency}</div>
+                    <div
+                      key={idx}
+                      className={`flex items-center gap-3 border rounded-xl p-3 ${
+                        line.isLoyaltyReward ? "border-amber-400 bg-amber-50/70" : "border-black/5"
+                      }`}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-sm">
+                          {L(item)}
+                          {size && <span className="text-muted-c font-normal"> — {L(size)}</span>}
+                        </div>
+                        {line.isLoyaltyReward ? (
+                          <div className="text-xs font-extrabold text-green-700 mt-0.5">
+                            🎁 {ar ? "وجبة ولاء مجانية (استلام / صالة فقط)" : "Free Loyalty Meal (Pickup / Dine-in only)"}
+                          </div>
+                        ) : (
+                          <div className="text-xs text-muted-c">{price(unit)} {currency}</div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-1">
-                        <button onClick={() => setCart((p) => p.map((l) => (l === line ? { ...l, quantity: Math.max(1, l.quantity - 1) } : l)))} className="w-7 h-7 rounded-full border border-black/15 text-sm font-bold">−</button>
-                        <span className="w-7 text-center text-sm font-bold">{line.quantity}</span>
-                        <button onClick={() => setCart((p) => p.map((l) => (l === line ? { ...l, quantity: Math.min(50, l.quantity + 1) } : l)))} className="w-7 h-7 rounded-full border border-black/15 text-sm font-bold">+</button>
+                      {line.isLoyaltyReward ? (
+                        <span className="text-xs font-extrabold text-amber-800 bg-amber-200/70 px-2.5 py-1 rounded-full">
+                          1×
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <button onClick={() => setCart((p) => p.map((l) => (l === line ? { ...l, quantity: Math.max(1, l.quantity - 1) } : l)))} className="w-7 h-7 rounded-full border border-black/15 text-sm font-bold">−</button>
+                          <span className="w-7 text-center text-sm font-bold">{line.quantity}</span>
+                          <button onClick={() => setCart((p) => p.map((l) => (l === line ? { ...l, quantity: Math.min(50, l.quantity + 1) } : l)))} className="w-7 h-7 rounded-full border border-black/15 text-sm font-bold">+</button>
+                        </div>
+                      )}
+                      <div className={`font-bold text-sm w-16 text-end ${line.isLoyaltyReward ? "text-green-600" : ""}`}>
+                        {price(total)}
                       </div>
-                      <div className="font-bold text-sm w-16 text-end">{price(total)}</div>
                       <button onClick={() => setCart((p) => p.filter((l) => l !== line))} className="text-red-400 hover:text-red-600">🗑</button>
                     </div>
                   ))}
@@ -732,16 +914,37 @@ export default function StoreFront(props: Props) {
 
                 {checkoutOpen && (
                   <div className="mt-5 space-y-3">
-                    {/* Order type */}
                     <div>
                       <div className="font-bold text-sm mb-2">{t.orderType}</div>
                       <div className="grid grid-cols-3 gap-2">
-                        {([["dine_in", t.dineIn], ["takeaway", t.takeaway], ["delivery", t.delivery]] as const).map(([v, label]) => (
-                          <button key={v} onClick={() => setOrderType(v)} className={`py-2 rounded-xl text-sm font-bold border transition ${orderType === v ? "btn-primary border-transparent" : "border-black/15"}`}>
-                            {label}
-                          </button>
-                        ))}
+                        {([["dine_in", t.dineIn], ["takeaway", t.takeaway], ["delivery", t.delivery]] as const).map(([v, label]) => {
+                          const isDeliveryBlocked = v === "delivery" && hasRewardInCart;
+                          return (
+                            <button
+                              key={v}
+                              type="button"
+                              disabled={isDeliveryBlocked}
+                              onClick={() => !isDeliveryBlocked && setOrderType(v)}
+                              className={`py-2 rounded-xl text-sm font-bold border transition ${
+                                isDeliveryBlocked
+                                  ? "bg-black/5 border-black/10 text-muted-c line-through opacity-50 cursor-not-allowed"
+                                  : orderType === v
+                                    ? "btn-primary border-transparent"
+                                    : "border-black/15"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
                       </div>
+                      {hasRewardInCart && (
+                        <div className="mt-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                          ℹ️ {ar
+                            ? "الوجبة المجانية متاحة للاستلام من الفرع أو الأكل في الصالة فقط ولا تشمل التوصيل."
+                            : "The free loyalty meal is available for Takeaway or Dine-in only (delivery excluded)."}
+                        </div>
+                      )}
                     </div>
 
                     {!me && <div className="text-xs text-muted-c font-bold">{t.guestCheckout} — <a className="text-accent-c underline" href="/login">{t.login}</a></div>}
@@ -750,7 +953,7 @@ export default function StoreFront(props: Props) {
                     <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={`${t.phone} *`} className="w-full border border-black/15 rounded-xl px-4 py-2.5 text-sm" dir="ltr" />
                     <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.email} className="w-full border border-black/15 rounded-xl px-4 py-2.5 text-sm" dir="ltr" />
 
-                    {orderType === "delivery" && (
+                    {orderType === "delivery" && !hasRewardInCart && (
                       <>
                         <select value={govId} onChange={(e) => { setGovId(e.target.value ? Number(e.target.value) : ""); setRegionId(""); }} className="w-full border border-black/15 rounded-xl px-4 py-2.5 text-sm">
                           <option value="">{t.selectGovernorate} *</option>
@@ -764,35 +967,38 @@ export default function StoreFront(props: Props) {
                       </>
                     )}
 
-                    {/* Payment */}
-                    <div>
-                      <div className="font-bold text-sm mb-2">{t.paymentMethod}</div>
-                      <div className="grid grid-cols-3 gap-2">
-                        {([["cash", t.cash], ["benefitpay", t.benefitpay], ["card", t.card]] as const).map(([v, label]) => (
-                          <button key={v} onClick={() => setPayment(v)} className={`py-2 rounded-xl text-xs font-bold border transition ${payment === v ? "btn-primary border-transparent" : "border-black/15"}`}>
-                            {label}
-                          </button>
-                        ))}
+                    {!(grandTotal === 0 && hasRewardInCart) && (
+                      <div>
+                        <div className="font-bold text-sm mb-2">{t.paymentMethod}</div>
+                        <div className="grid grid-cols-3 gap-2">
+                          {([["cash", t.cash], ["benefitpay", t.benefitpay], ["card", t.card]] as const).map(([v, label]) => (
+                            <button key={v} onClick={() => setPayment(v)} className={`py-2 rounded-xl text-xs font-bold border transition ${payment === v ? "btn-primary border-transparent" : "border-black/15"}`}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        {payment !== "cash" && <div className="text-xs text-amber-600 mt-1">{t.onlineNotConfigured}</div>}
                       </div>
-                      {payment !== "cash" && <div className="text-xs text-amber-600 mt-1">{t.onlineNotConfigured}</div>}
-                    </div>
+                    )}
 
-                    {/* Promo */}
-                    <div className="flex gap-2">
-                      <input value={promo} onChange={(e) => setPromo(e.target.value)} placeholder={t.promoCode} className="flex-1 border border-black/15 rounded-xl px-4 py-2.5 text-sm uppercase" dir="ltr" />
-                      <button onClick={applyPromo} className="btn-primary px-5 rounded-xl text-sm font-bold">{t.apply}</button>
-                    </div>
-                    {promoMsg && <div className={`text-xs font-bold ${promoResult ? "text-green-600" : "text-red-500"}`}>{promoMsg}</div>}
+                    {subtotal > 0 && (
+                      <>
+                        <div className="flex gap-2">
+                          <input value={promo} onChange={(e) => setPromo(e.target.value)} placeholder={t.promoCode} className="flex-1 border border-black/15 rounded-xl px-4 py-2.5 text-sm uppercase" dir="ltr" />
+                          <button onClick={applyPromo} className="btn-primary px-5 rounded-xl text-sm font-bold">{t.apply}</button>
+                        </div>
+                        {promoMsg && <div className={`text-xs font-bold ${promoResult ? "text-green-600" : "text-red-500"}`}>{promoMsg}</div>}
+                      </>
+                    )}
 
                     <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t.notes} className="w-full border border-black/15 rounded-xl px-4 py-2.5 text-sm" rows={2} />
                   </div>
                 )}
 
-                {/* Totals */}
                 <div className="mt-5 border-t border-black/10 pt-4 space-y-1.5 text-sm">
                   <div className="flex justify-between"><span className="text-muted-c">{t.subtotal}</span><span className="font-bold">{price(subtotal)} {currency}</span></div>
                   {discountAmount > 0 && <div className="flex justify-between text-green-600"><span>{t.discount} ({promoResult?.code})</span><span className="font-bold">-{price(discountAmount)} {currency}</span></div>}
-                  {checkoutOpen && orderType === "delivery" && (
+                  {checkoutOpen && orderType === "delivery" && !hasRewardInCart && (
                     <div className="flex justify-between"><span className="text-muted-c">{t.deliveryFee}</span><span className="font-bold">{price(deliveryFeeCustomer)} {currency}</span></div>
                   )}
                   <div className="flex justify-between text-lg font-extrabold pt-1"><span>{t.total}</span><span className="text-accent-c">{price(checkoutOpen ? grandTotal : subtotal)} {currency}</span></div>
@@ -934,7 +1140,14 @@ export default function StoreFront(props: Props) {
                   <div className="mt-4 space-y-2 border-t border-black/10 pt-3">
                     {selectedOrder.items?.map((it) => (
                       <div key={it.id} className="flex justify-between text-sm">
-                        <span>{ar ? it.nameAr : it.nameEn} {it.sizeNameAr && `(${ar ? it.sizeNameAr : it.sizeNameEn})`} × {it.quantity}</span>
+                        <span>
+                          {ar ? it.nameAr : it.nameEn} {it.sizeNameAr && `(${ar ? it.sizeNameAr : it.sizeNameEn})`} × {it.quantity}
+                          {it.isLoyaltyReward && (
+                            <span className="ms-1 text-xs font-bold text-green-700">
+                              🎁 ({ar ? "وجبة مجانية" : "Free"})
+                            </span>
+                          )}
+                        </span>
                         <span className="font-bold">{it.lineTotal} {currency}</span>
                       </div>
                     ))}
